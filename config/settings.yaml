@@ -9,7 +9,7 @@ wakeword:
   audio_device_index: -1
   # audio_device_name: "ReSpeaker"
   # Wake word name -> livekit-wakeword streaming model.
-  # Download the pre-trained models with `make download-models`.
+  # Download the pre-trained models with `just download-models`.
   # See the README for training custom wake words (e.g. to replace the old "Hey Hopper" keyword).
   models:
     "hey jarvis":

@@ -18,7 +18,7 @@ Get an OpenAI API key from <https://platform.openai.com/api-keys>
 
 ```sh
 # download the pre-trained "hey jarvis" and "hey livekit" models into keywords/
-make download-models
+just download-models
 
 # list input devices
 cargo run --release -- --show-audio-devices
@@ -109,7 +109,7 @@ cargo run --release --example listen_mic -- --model keywords/hey_hopper.onnx --n
 ## Testing
 
 ```sh
-make test  # downloads models, then runs cargo test including the WAV pipeline tests
+just test  # downloads models, then runs cargo test including the WAV pipeline tests
 ```
 
 `tests/wav_pipeline.rs` runs wake word and voice activity detection on the WAV files in `tests/fixtures/`.
@@ -138,8 +138,8 @@ wire protocol is not compatible with zenoh 0.x, so subscribers and routers must 
 Install Git LFS and run `git lfs pull` before building a Debian package to fetch the Hey Hopper model.
 
 ```sh
-make build-deb && make install   # build on the target
-make build-docker                # or cross build the aarch64 deb in docker (Raspberry Pi)
+just build-deb && just install   # build on the target
+just build-docker                # or cross build the aarch64 deb in docker (Raspberry Pi)
 ```
 
 For an existing installation with a locally edited `/etc/wakeword/settings.yaml`, merge the new

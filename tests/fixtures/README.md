@@ -7,4 +7,4 @@ crate tests. Copyright LiveKit, Inc., licensed under the Apache License, Version
 - `negative.wav`: 16 kHz mono recording without the wake word
 
 The wake word tests use the pre-trained `hey_livekit.onnx` model, downloaded with
-`make download-models` (or `scripts/download_models`).
+`just download-models` (or `scripts/download_models`).

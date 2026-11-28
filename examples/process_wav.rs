@@ -1,7 +1,7 @@
 //! Run the wake word and voice activity detection pipeline on a WAV file, without a microphone.
 //!
 //! ```sh
-//! make download-models
+//! just download-models
 //! cargo run --release --example process_wav -- --model keywords/hey_livekit.onnx tests/fixtures/positive.wav
 //! ```
 

@@ -1,7 +1,7 @@
 //! Run the wake word and voice activity detection pipeline on WAV files.
 //!
 //! Wake word tests need the pre-trained `hey_livekit.onnx` model.
-//! Download it with `make download-models`. Set `WAKEWORD_REQUIRE_MODELS=1`
+//! Download it with `just download-models`. Set `WAKEWORD_REQUIRE_MODELS=1`
 //! to fail instead of skipping when the model is missing.
 
 use std::path::{Path, PathBuf};
@@ -22,9 +22,9 @@ fn hey_livekit_model() -> Option<PathBuf> {
     if path.exists() {
         Some(path)
     } else if std::env::var_os("WAKEWORD_REQUIRE_MODELS").is_some() {
-        panic!("Model {path:?} missing. Run `make download-models`");
+        panic!("Model {path:?} missing. Run `just download-models`");
     } else {
-        eprintln!("Skipping wake word test: {path:?} missing. Run `make download-models`");
+        eprintln!("Skipping wake word test: {path:?} missing. Run `just download-models`");
         None
     }
 }
