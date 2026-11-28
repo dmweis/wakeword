@@ -3,6 +3,8 @@
 Listens for wake words, records what is said after them, transcribes it with OpenAI Whisper
 and publishes events, telemetry and transcripts over [Zenoh](https://zenoh.io/).
 
+It provides the "Hey Hopper" wake word for [Hopper Rust](https://github.com/dmweis/hopper_rust), whose voice assistant listens to these transcripts.
+
 Everything except transcription runs locally with open-source components:
 
 - Wake word detection: [livekit-wakeword](https://github.com/livekit/livekit-wakeword) streaming ONNX models,
