@@ -1,45 +1,80 @@
-use anyhow::Context;
-use config::Config;
-use porcupine::{util::pv_keyword_paths, BuiltinKeywords, Porcupine, PorcupineBuilder};
-use serde::Deserialize;
-use std::{
-    collections::HashMap,
-    path::PathBuf,
-    str::{self, FromStr},
+use config::{
+    builder::{ConfigBuilder, DefaultState},
+    Config, Source,
 };
+use serde::Deserialize;
+use std::{collections::HashMap, path::PathBuf};
 use tracing::*;
-use zenoh::config::Config as ZenohConfig;
+use wakeword::{
+    audio::DeviceSelector,
+    detector::{WakeWordSpec, DEFAULT_WAKE_WORD_THRESHOLD},
+};
+use zenoh::Config as ZenohConfig;
 
 use crate::WakewordError;
 
 /// Use default config if no path is provided
 pub fn get_configuration(config: &Option<PathBuf>) -> anyhow::Result<WakewordConfig> {
-    let settings = if let Some(config) = config {
+    let files = if let Some(config) = config {
         info!("Using configuration from {:?}", config);
-        Config::builder()
-            .add_source(config::Environment::with_prefix("APP"))
-            .add_source(config::File::with_name(
-                config
-                    .to_str()
-                    .ok_or_else(|| anyhow::anyhow!("Failed to convert path"))?,
-            ))
-            .build()?
+        vec![config::File::from(config.as_path())]
     } else {
         info!("Using dev configuration");
-        Config::builder()
-            .add_source(config::Environment::with_prefix("APP"))
-            .add_source(config::File::with_name("config/settings"))
-            .add_source(config::File::with_name("config/dev_settings"))
-            .build()?
+        vec![
+            config::File::with_name("config/settings"),
+            config::File::with_name("config/dev_settings"),
+        ]
     };
+    let builder = Config::builder().add_source(config::Environment::with_prefix("APP"));
+    load_configuration(builder, &files)
+}
 
-    Ok(settings.try_deserialize()?)
+fn load_configuration(
+    mut builder: ConfigBuilder<DefaultState>,
+    files: &[impl Source],
+) -> anyhow::Result<WakewordConfig> {
+    // The config crate lowercases map keys during merges. Keep the original model
+    // names from each file for Zenoh messages and system prompt lookup.
+    let mut model_names = HashMap::new();
+    for file in files {
+        let mut source = Config::default();
+        source.cache = file.collect()?.into();
+        if let Ok(models) = source.get_table("wakeword.models") {
+            model_names.extend(models.into_keys().map(|name| (name.to_lowercase(), name)));
+        }
+        builder = builder.add_source(source);
+    }
+    let settings = builder.build()?;
+
+    if settings.get_table("picovoice").is_ok() {
+        if settings.get_table("wakeword").is_err() {
+            anyhow::bail!(
+                "The `picovoice` config section is no longer supported. \
+                 Replace it with a `wakeword` section, see config/settings.yaml and the README"
+            );
+        }
+        warn!("Ignoring obsolete `picovoice` config section");
+    }
+
+    let mut settings: WakewordConfig = settings.try_deserialize()?;
+    for (normalized, name) in model_names {
+        if normalized == name {
+            continue;
+        }
+        if let Some(model) = settings.wakeword.models.remove(&normalized) {
+            settings.wakeword.models.insert(name.clone(), model);
+        }
+        if let Some(prompt) = settings.app.system_prompts.remove(&normalized) {
+            settings.app.system_prompts.insert(name, prompt);
+        }
+    }
+    Ok(settings)
 }
 
 #[derive(Deserialize, Debug, Clone)]
 pub struct WakewordConfig {
     pub app: AppConfig,
-    pub picovoice: PicovoiceConfig,
+    pub wakeword: WakewordDetectorConfig,
     pub openai: WakeWordOpenaiConfig,
     #[serde(default)]
     pub zenoh: WakewordZenohConfig,
@@ -108,98 +143,71 @@ impl AppConfig {
 }
 
 #[derive(Deserialize, Debug, Clone)]
-pub struct PicovoiceConfig {
-    pub access_key: String,
-    pub keywords: Option<Vec<String>>,
-    pub keyword_paths: Option<HashMap<String, std::path::PathBuf>>,
-    pub model_path: Option<std::path::PathBuf>,
-    pub sensitivities: Option<Vec<f32>>,
+pub struct WakewordDetectorConfig {
+    /// Wake word models keyed by wake word name.
+    /// The name is published as `wake_word` in zenoh messages and used to look up system prompts.
+    pub models: HashMap<String, WakeWordModelConfig>,
+    /// Input device index as listed by `--show-audio-devices`. Unset or negative uses the default device.
+    #[serde(default)]
     pub audio_device_index: Option<i32>,
-    /// Keyword used to dismiss active recording
+    /// Case-insensitive substring of the input device name. Takes precedence over `audio_device_index`.
+    #[serde(default)]
+    pub audio_device_name: Option<String>,
+    /// Wake word used to dismiss active recording, if the corresponding model is enabled.
+    #[serde(default)]
     pub dismiss_keyword: Option<String>,
-    // these are stupid. Why are they not included in a more sensible way?
-    pub cobra_lib_path: Option<std::path::PathBuf>,
-    pub porcupine_lib_path: Option<std::path::PathBuf>,
-    pub recorder_lib_path: Option<std::path::PathBuf>,
 }
 
-impl PicovoiceConfig {
-    #[allow(dead_code)]
-    pub fn try_convert_keywords(&self) -> anyhow::Result<Vec<BuiltinKeywords>> {
-        if let Some(keywords) = &self.keywords {
-            let keywords = keywords
-                .iter()
-                .map(|keyword| BuiltinKeywords::from_str(keyword))
-                .collect::<Result<Vec<_>, _>>();
+#[derive(Deserialize, Debug, Clone)]
+pub struct WakeWordModelConfig {
+    /// Path to a livekit-wakeword streaming `.onnx` model
+    pub path: PathBuf,
+    /// Detection threshold from 0.0 to 1.0. Higher means fewer false detections.
+    #[serde(default = "default_wake_word_threshold")]
+    pub threshold: f32,
+    /// Skip this model entirely when disabled, including loading its file.
+    #[serde(default = "default_model_enabled")]
+    pub enabled: bool,
+}
 
-            match keywords {
-                Ok(keywords) => Ok(keywords),
-                Err(()) => Err(anyhow::anyhow!(
-                    "Failed to convert keywords to built in keywords"
-                )),
-            }
-        } else {
-            Ok(vec![])
-        }
-    }
+fn default_wake_word_threshold() -> f32 {
+    DEFAULT_WAKE_WORD_THRESHOLD
+}
 
-    pub fn keyword_pairs(&self) -> anyhow::Result<Vec<(String, PathBuf)>> {
-        let mut selected_keywords = vec![];
+fn default_model_enabled() -> bool {
+    true
+}
 
-        for built_in_keyword in self.keywords.iter().flatten() {
-            // only load this method if using built in keywords
-            // this will load it multiple times if multiple built in keywords are used
-            // but the issue is that this file might not be included with the binary
-            // so we don't want to prevent users who don't have the default keywords form running
-            let built_in_keyword_paths = pv_keyword_paths();
-
-            if let Some(keyword_path) = built_in_keyword_paths.get(built_in_keyword) {
-                info!(
-                    "Loading built-in keyword {:?} from {:?}",
-                    built_in_keyword, keyword_path
-                );
-                selected_keywords.push((built_in_keyword.clone(), PathBuf::from(keyword_path)));
-            } else {
-                return Err(anyhow::anyhow!(
-                    "Keyword {} not found in built-in keywords",
-                    built_in_keyword
-                ));
-            }
-        }
-
-        for (keyword, keyword_path) in self.keyword_paths.iter().flatten() {
-            info!("Loading keyword {:?} from {:?}", keyword, keyword_path);
-            selected_keywords.push((keyword.clone(), keyword_path.clone()));
-        }
-
-        Ok(selected_keywords)
-    }
-
-    pub fn build_porcupine(&self) -> anyhow::Result<Porcupine> {
-        let selected_keywords = self.keyword_pairs()?;
-        let keyword_paths = selected_keywords
+impl WakewordDetectorConfig {
+    pub fn wake_word_specs(&self) -> Vec<WakeWordSpec> {
+        let mut specs: Vec<_> = self
+            .models
             .iter()
-            .map(|(_, path)| path)
-            .collect::<Vec<_>>();
+            .filter(|(_, model)| model.enabled)
+            .map(|(name, model)| WakeWordSpec {
+                name: name.clone(),
+                path: model.path.clone(),
+                threshold: model.threshold,
+            })
+            .collect();
+        // stable order for logs
+        specs.sort_by(|a, b| a.name.cmp(&b.name));
+        specs
+    }
 
-        let mut porcupine_builder =
-            PorcupineBuilder::new_with_keyword_paths(&self.access_key, &keyword_paths);
-        if let Some(sensitivities) = &self.sensitivities {
-            info!("Applying sensitivities {:?}", sensitivities);
-            porcupine_builder.sensitivities(sensitivities);
+    pub fn active_dismiss_keyword(&self) -> Option<&str> {
+        let requested = self.dismiss_keyword.as_ref()?.to_lowercase();
+        self.models
+            .iter()
+            .find(|(name, model)| model.enabled && name.to_lowercase() == requested)
+            .map(|(name, _)| name.as_str())
+    }
+
+    pub fn device_selector(&self) -> DeviceSelector {
+        DeviceSelector {
+            index: self.audio_device_index,
+            name: self.audio_device_name.clone(),
         }
-        if let Some(model_path) = &self.model_path {
-            info!("Loading porcupine model from {:?}", model_path);
-            porcupine_builder.model_path(model_path);
-        }
-        if let Some(porcupine_lib_path) = &self.porcupine_lib_path {
-            info!("Loading porcupine library from {:?}", porcupine_lib_path);
-            porcupine_builder.library_path(porcupine_lib_path);
-        }
-        let porcupine = porcupine_builder
-            .init()
-            .context("Failed to create Porcupine")?;
-        Ok(porcupine)
     }
 }
 
@@ -210,10 +218,12 @@ pub struct WakeWordOpenaiConfig {
 
 #[derive(Deserialize, Debug, Clone, Default)]
 pub struct WakewordZenohConfig {
+    /// Zenoh endpoints to connect to, e.g. `tcp/192.168.1.2:7447`
     #[serde(default)]
-    pub connect: Vec<zenoh_config::EndPoint>,
+    pub connect: Vec<String>,
+    /// Zenoh endpoints to listen on, e.g. `tcp/0.0.0.0:7447`
     #[serde(default)]
-    pub listen: Vec<zenoh_config::EndPoint>,
+    pub listen: Vec<String>,
     #[serde(default)]
     pub config_path: Option<String>,
 }
@@ -226,10 +236,14 @@ impl WakewordZenohConfig {
             ZenohConfig::default()
         };
         if !self.connect.is_empty() {
-            config.connect.endpoints.clone_from(&self.connect);
+            config
+                .insert_json5("connect/endpoints", &serde_json::to_string(&self.connect)?)
+                .map_err(WakewordError::ZenohError)?;
         }
         if !self.listen.is_empty() {
-            config.listen.endpoints.clone_from(&self.listen);
+            config
+                .insert_json5("listen/endpoints", &serde_json::to_string(&self.listen)?)
+                .map_err(WakewordError::ZenohError)?;
         }
         Ok(config)
     }
@@ -240,16 +254,141 @@ mod tests {
     use super::*;
 
     static DEFAULT_CONFIG: &str = include_str!("../config/settings.yaml");
+    static PROD_CONFIG: &str = include_str!("../config/prod_settings.yaml");
+
+    fn parse(config: &str) -> WakewordConfig {
+        load_configuration(
+            Config::builder(),
+            &[config::File::from_str(config, config::FileFormat::Yaml)],
+        )
+        .unwrap()
+    }
 
     #[test]
     fn test_config() {
-        let builder = Config::builder()
-            .add_source(config::File::from_str(
-                DEFAULT_CONFIG,
-                config::FileFormat::Yaml,
-            ))
-            .build()
-            .unwrap();
-        builder.try_deserialize::<WakewordConfig>().unwrap();
+        let config = parse(DEFAULT_CONFIG);
+        let specs = config.wakeword.wake_word_specs();
+        assert!(!specs.is_empty());
+        for spec in specs {
+            assert!(config.app.system_prompts.contains_key(&spec.name));
+        }
+    }
+
+    #[test]
+    fn test_prod_config() {
+        let config = parse(PROD_CONFIG);
+        let specs = config.wakeword.wake_word_specs();
+        assert_eq!(specs.len(), 2);
+        assert_eq!(specs[0].name, "Hey Hopper");
+        assert_eq!(
+            specs[0].path,
+            PathBuf::from("/var/lib/wakeword/models/hey_hopper.onnx")
+        );
+        assert_eq!(specs[1].name, "hey jarvis");
+        for spec in &specs {
+            assert!(config.app.system_prompts.contains_key(&spec.name));
+        }
+        assert_eq!(config.wakeword.active_dismiss_keyword(), None);
+    }
+
+    #[test]
+    fn disabled_optional_models_are_skipped_even_with_missing_files() {
+        let base = config::File::from_str(
+            r#"
+app:
+  zenoh_prefix: wakeword
+wakeword:
+  dismiss_keyword: dismiss
+  models:
+    "Hopper Stop":
+      path: missing/hopper_stop.onnx
+    Dismiss:
+      path: missing/dismiss.onnx
+openai:
+  api_key: API_KEY
+"#,
+            config::FileFormat::Yaml,
+        );
+        let overrides = config::File::from_str(
+            r#"
+wakeword:
+  models:
+    "Hopper Stop":
+      enabled: false
+    Dismiss:
+      enabled: false
+"#,
+            config::FileFormat::Yaml,
+        );
+        let config = load_configuration(Config::builder(), &[base, overrides]).unwrap();
+        let specs = config.wakeword.wake_word_specs();
+        assert!(specs.is_empty());
+        assert!(wakeword::detector::Detector::new(&specs).is_ok());
+        assert_eq!(config.wakeword.active_dismiss_keyword(), None);
+    }
+
+    #[test]
+    fn dismiss_keyword_uses_the_enabled_model_name() {
+        let config = parse(
+            r#"
+app:
+  zenoh_prefix: wakeword
+wakeword:
+  dismiss_keyword: dismiss
+  models:
+    Dismiss:
+      path: dismiss.onnx
+openai:
+  api_key: API_KEY
+"#,
+        );
+        assert_eq!(config.wakeword.active_dismiss_keyword(), Some("Dismiss"));
+        assert_eq!(config.wakeword.wake_word_specs()[0].name, "Dismiss");
+    }
+
+    #[test]
+    fn test_threshold_default() {
+        let config = parse(
+            r#"
+app:
+  zenoh_prefix: "wakeword"
+wakeword:
+  models:
+    "hey jarvis":
+      path: "keywords/hey_jarvis.onnx"
+openai:
+  api_key: "API_KEY"
+"#,
+        );
+        let specs = config.wakeword.wake_word_specs();
+        assert_eq!(specs[0].threshold, DEFAULT_WAKE_WORD_THRESHOLD);
+        assert_eq!(config.wakeword.audio_device_index, None);
+    }
+
+    #[test]
+    fn test_zenoh_endpoints_applied() {
+        let zenoh = WakewordZenohConfig {
+            connect: vec!["tcp/127.0.0.1:7447".to_owned()],
+            listen: vec!["tcp/0.0.0.0:7447".to_owned(), "udp/0.0.0.0:7448".to_owned()],
+            config_path: None,
+        };
+        let config = zenoh.get_zenoh_config().unwrap();
+        assert_eq!(
+            config.get_json("connect/endpoints").unwrap(),
+            r#"["tcp/127.0.0.1:7447"]"#
+        );
+        assert_eq!(
+            config.get_json("listen/endpoints").unwrap(),
+            r#"["tcp/0.0.0.0:7447","udp/0.0.0.0:7448"]"#
+        );
+    }
+
+    #[test]
+    fn test_invalid_zenoh_endpoint_rejected() {
+        let zenoh = WakewordZenohConfig {
+            connect: vec!["not an endpoint".to_owned()],
+            ..Default::default()
+        };
+        assert!(zenoh.get_zenoh_config().is_err());
     }
 }

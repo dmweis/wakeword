@@ -1,0 +1,51 @@
+#!/usr/bin/env bash
+# Download pre-trained livekit-wakeword models into keywords/
+# Models are licensed under Apache-2.0 by LiveKit, Inc. (see keywords/NOTICE)
+
+set -e
+set -u
+set -o pipefail
+
+readonly release="v2.1.3"
+readonly base_url="https://github.com/livekit/livekit-wakeword/releases/download/${release}"
+readonly script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+readonly out_dir="${1:-${script_dir}/../keywords}"
+
+# file sha256
+readonly files=(
+  "hey_jarvis.onnx 8b554c50809888ac14f67fa21acc3bd85e58f5678ee4f2be5d0041f9a2e62843"
+  "hey_livekit.onnx 6ca579367f62792a5e6d981a10751e6deedd7b2f7a00b08342b7fcd9bb867231"
+  "NOTICE -"
+)
+
+sha256() {
+  if command -v sha256sum > /dev/null; then
+    sha256sum "$1" | cut -d ' ' -f 1
+  else
+    shasum -a 256 "$1" | cut -d ' ' -f 1
+  fi
+}
+
+mkdir -p "$out_dir"
+
+for entry in "${files[@]}"; do
+  read -r name expected <<< "$entry"
+  path="${out_dir}/${name}"
+  if [[ -f "$path" && ( "$expected" == "-" || "$(sha256 "$path")" == "$expected" ) ]]; then
+    echo "${name} already downloaded"
+    continue
+  fi
+  echo "Downloading ${name}"
+  curl --fail --silent --show-error --location --output "${path}.tmp" "${base_url}/${name}"
+  if [[ "$expected" != "-" ]]; then
+    actual="$(sha256 "${path}.tmp")"
+    if [[ "$actual" != "$expected" ]]; then
+      rm -f "${path}.tmp"
+      echo "Checksum mismatch for ${name}: expected ${expected}, got ${actual}" >&2
+      exit 1
+    fi
+  fi
+  mv "${path}.tmp" "$path"
+done
+
+echo "Models saved to ${out_dir}"

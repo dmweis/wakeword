@@ -1,0 +1,21 @@
+Hey Hopper wake-word model (hey_hopper.onnx)
+SPDX-License-Identifier: Apache-2.0
+
+This model was fine-tuned for the phrase “Hey Hopper” from LiveKit's
+livekit-wakeword-encoder-standard (v2.0.0) using LiveKit WakeWord v2.1.3.
+The Apache License, Version 2.0, is included in ../LICENSE-APACHE.
+
+Upstream notice from the LiveKit pretrained encoder archive:
+
+livekit-wakeword
+Copyright 2025-2026 LiveKit, Inc.
+
+This product includes software and machine learning models developed at LiveKit, Inc.
+(https://livekit.io/), including the pretrained encoders livekit-wakeword-encoder-standard
+and livekit-wakeword-encoder-micro and the models built from them.
+
+The source code and the model weights (*.onnx, *.tflite, encoders.tar.gz) are licensed
+under the Apache License, Version 2.0. See LICENSE.
+
+The models were trained in part on synthetic speech. LiveKit makes no representation
+about how suitable they are for any particular use; see LICENSE for the warranty disclaimer.

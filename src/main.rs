@@ -1,8 +1,8 @@
 //! This application listens to wakewords and sends recordings of audio with wakewords in them
 //!
-//! Based on examples for [porcupine](https://github.com/Picovoice/porcupine/blob/master/demo/rust/micdemo/src/main.rs)
-//! and [cobra](https://github.com/Picovoice/cobra/blob/main/demo/rust/micdemo/src/main.rs)
-//! By the excellent folks at https://picovoice.ai/
+//! Wake words are detected with [livekit-wakeword](https://github.com/livekit/livekit-wakeword),
+//! voice activity with [earshot](https://github.com/pykeio/earshot)
+//! and audio is captured with [cpal](https://github.com/RustAudio/cpal).
 
 mod configuration;
 mod listener;
@@ -18,7 +18,6 @@ use async_openai::{
 };
 use clap::Parser;
 
-use pv_recorder::PvRecorderBuilder;
 use std::{
     sync::{
         atomic::{AtomicBool, Ordering},
@@ -28,9 +27,13 @@ use std::{
 };
 use thiserror::Error;
 use tracing::{info, warn};
-use zenoh::{prelude::r#async::*, publication::Publisher};
+use zenoh::{
+    pubsub::Publisher,
+    qos::{CongestionControl, Priority},
+    Session,
+};
 
-use configuration::{get_configuration, AppConfig, PicovoiceConfig};
+use configuration::{get_configuration, AppConfig};
 use listener::{AudioDetectorData, Listener};
 use logging::{set_global_tracing_zenoh_subscriber, setup_tracing};
 use messages::{AudioSample, AudioTranscript, PrivacyModeCommand, VoiceProbability};
@@ -40,9 +43,12 @@ const VOICE_TO_TEXT_TRANSCRIBE_MODEL: &str = "whisper-1";
 const VOICE_TO_TEXT_TRANSCRIBE_MODEL_ENGLISH_LANGUAGE: &str = "en";
 const HUMAN_SPEECH_DETECTION_TIMEOUT: Duration = Duration::from_millis(1500);
 const RECORDING_INITIAL_TIMEOUT: chrono::TimeDelta = chrono::TimeDelta::milliseconds(4000);
+/// Earshot voice probability at or above which a frame counts as human speech
 const HUMAN_SPEECH_DETECTION_PROBABILITY_THRESHOLD: f32 = 0.5;
+/// Delay before recreating the listener after it fails (e.g. microphone unplugged)
+const LISTENER_RESTART_DELAY: Duration = Duration::from_secs(1);
 
-/// Wake Word detection application using picovoice and zenoh
+/// Wake Word detection application using livekit-wakeword, earshot and zenoh
 #[derive(Parser)]
 #[command(author, version)]
 struct Args {
@@ -67,7 +73,7 @@ async fn main() -> anyhow::Result<()> {
     let app_config = get_configuration(&args.config)?;
 
     if args.show_audio_devices {
-        show_audio_devices(&app_config.picovoice);
+        show_audio_devices()?;
         return Ok(());
     }
 
@@ -81,10 +87,8 @@ async fn main() -> anyhow::Result<()> {
 
     let zenoh_config = app_config.zenoh.get_zenoh_config()?;
     let zenoh_session = zenoh::open(zenoh_config)
-        .res()
         .await
-        .map_err(WakewordError::ZenohError)?
-        .into_arc();
+        .map_err(WakewordError::ZenohError)?;
 
     set_global_tracing_zenoh_subscriber(zenoh_session.clone());
 
@@ -106,7 +110,7 @@ async fn main() -> anyhow::Result<()> {
 
         move || loop {
             let mut listener = match Listener::new(
-                app_config.picovoice.clone(),
+                app_config.wakeword.clone(),
                 audio_sample_sender.clone(),
                 audio_detector_event_sender.clone(),
                 privacy_mode_flag.clone(),
@@ -116,6 +120,7 @@ async fn main() -> anyhow::Result<()> {
                 Ok(listener) => listener,
                 Err(err) => {
                     tracing::error!("Error while creating listener {:?}", err);
+                    std::thread::sleep(LISTENER_RESTART_DELAY);
                     continue;
                 }
             };
@@ -123,6 +128,7 @@ async fn main() -> anyhow::Result<()> {
                 Ok(()) => (),
                 Err(err) => {
                     tracing::error!("Error in listener loop: {:?}", err);
+                    std::thread::sleep(LISTENER_RESTART_DELAY);
                 }
             }
         }
@@ -130,15 +136,17 @@ async fn main() -> anyhow::Result<()> {
 
     let privacy_mode_subscriber = zenoh_session
         .declare_subscriber(app_config.app.get_privacy_mode_topic())
-        .res()
         .await
         .map_err(WakewordError::ZenohError)?;
 
     tokio::spawn(async move {
         loop {
             let res: anyhow::Result<()> = async {
-                let msg = privacy_mode_subscriber.recv_async().await?;
-                let msg: String = msg.value.try_into()?;
+                let msg = privacy_mode_subscriber
+                    .recv_async()
+                    .await
+                    .map_err(|err| anyhow::anyhow!(err))?;
+                let msg = msg.payload().try_to_string()?;
                 let privacy_mode: PrivacyModeCommand = serde_json::from_str(&msg)?;
                 privacy_mode_flag.store(privacy_mode.privacy_mode, Ordering::Relaxed);
                 Ok(())
@@ -170,13 +178,11 @@ async fn main() -> anyhow::Result<()> {
 
     let transcript_publisher = zenoh_session
         .declare_publisher(app_config.app.get_transcript_topic())
-        .res()
         .await
         .map_err(WakewordError::ZenohError)?;
 
     let wake_word_audio_recording_wav_publisher = zenoh_session
         .declare_publisher(app_config.app.get_wake_word_audio_recording_wav_topic())
-        .res()
         .await
         .map_err(WakewordError::ZenohError)?;
 
@@ -206,8 +212,11 @@ async fn main() -> anyhow::Result<()> {
             Ok(transcript) => {
                 tracing::info!("Transcript {:?}", transcript);
 
-                if let Some(dismiss_keyword) = &app_config.picovoice.dismiss_keyword {
-                    if transcript.to_lowercase().contains(dismiss_keyword) {
+                if let Some(dismiss_keyword) = app_config.wakeword.active_dismiss_keyword() {
+                    if wakeword_validation::transcript_contains_wakeword(
+                        &transcript,
+                        dismiss_keyword,
+                    ) {
                         tracing::info!(
                             "Dismiss keyword detected in transcript. Dismissing transcript"
                         );
@@ -223,7 +232,6 @@ async fn main() -> anyhow::Result<()> {
                 let transcript_json = serde_json::to_string(&transcript)?;
                 transcript_publisher
                     .put(transcript_json)
-                    .res()
                     .await
                     .map_err(WakewordError::ZenohError)?;
             }
@@ -246,7 +254,6 @@ async fn transcribe(
 
     audio_publisher
         .put(wav_file.clone())
-        .res()
         .await
         .map_err(WakewordError::ZenohError)?;
 
@@ -263,7 +270,7 @@ async fn transcribe(
 }
 
 async fn start_event_publisher(
-    zenoh_session: Arc<Session>,
+    zenoh_session: Session,
     app_config: AppConfig,
     mut audio_detector_event_receiver: tokio::sync::mpsc::Receiver<AudioDetectorData>,
 ) -> anyhow::Result<()> {
@@ -271,7 +278,6 @@ async fn start_event_publisher(
         .declare_publisher(app_config.get_voice_probability_topic())
         .priority(Priority::InteractiveLow)
         .congestion_control(CongestionControl::Drop)
-        .res()
         .await
         .map_err(WakewordError::ZenohError)?;
 
@@ -279,25 +285,21 @@ async fn start_event_publisher(
         .declare_publisher(app_config.get_voice_probability_pretty_print_topic())
         .priority(Priority::InteractiveLow)
         .congestion_control(CongestionControl::Drop)
-        .res()
         .await
         .map_err(WakewordError::ZenohError)?;
 
     let recording_started_publisher = zenoh_session
         .declare_publisher(app_config.get_wake_word_recording_started_topic())
-        .res()
         .await
         .map_err(WakewordError::ZenohError)?;
 
     let wake_word_detection_publisher = zenoh_session
         .declare_publisher(app_config.get_wake_word_detected_topic())
-        .res()
         .await
         .map_err(WakewordError::ZenohError)?;
 
     let wake_word_detection_end_publisher = zenoh_session
         .declare_publisher(app_config.get_wake_word_recording_end_topic())
-        .res()
         .await
         .map_err(WakewordError::ZenohError)?;
 
@@ -307,14 +309,12 @@ async fn start_event_publisher(
                 let voice_probability_json = serde_json::to_string(&voice_probability)?;
                 voice_probability_publisher
                     .put(voice_probability_json)
-                    .res()
                     .await
                     .map_err(WakewordError::ZenohError)?;
 
                 let pretty_print = voice_activity_to_text(&voice_probability);
                 voice_probability_pretty_print_publisher
                     .put(pretty_print)
-                    .res()
                     .await
                     .map_err(WakewordError::ZenohError)?;
             }
@@ -322,7 +322,6 @@ async fn start_event_publisher(
                 let wake_word_detection_json = serde_json::to_string(&wake_word_detection)?;
                 wake_word_detection_publisher
                     .put(wake_word_detection_json)
-                    .res()
                     .await
                     .map_err(WakewordError::ZenohError)?;
             }
@@ -330,7 +329,6 @@ async fn start_event_publisher(
                 let wake_word_detection_json = serde_json::to_string(&wake_word_detection)?;
                 recording_started_publisher
                     .put(wake_word_detection_json)
-                    .res()
                     .await
                     .map_err(WakewordError::ZenohError)?;
             }
@@ -338,7 +336,6 @@ async fn start_event_publisher(
                 let wake_word_detection_end_json = serde_json::to_string(&wake_word_detection_end)?;
                 wake_word_detection_end_publisher
                     .put(wake_word_detection_end_json)
-                    .res()
                     .await
                     .map_err(WakewordError::ZenohError)?;
             }
@@ -348,33 +345,18 @@ async fn start_event_publisher(
     Ok(())
 }
 
-fn show_audio_devices(config: &PicovoiceConfig) {
-    info!("Listing audio devices");
-    let mut recorder_builder = PvRecorderBuilder::default();
-    if let Some(lib_path) = &config.recorder_lib_path {
-        info!("Loading audio library from {:?}", lib_path);
-        recorder_builder.library_path(lib_path);
-    } else {
-        info!("Using default audio library path");
+fn show_audio_devices() -> anyhow::Result<()> {
+    info!("Listing audio input devices");
+    for (idx, device) in wakeword::audio::list_input_devices()?.iter().enumerate() {
+        info!("index: {idx}, device name: {device:?}");
     }
-
-    let audio_devices = recorder_builder.get_available_devices();
-    match audio_devices {
-        Ok(audio_devices) => {
-            for (idx, device) in audio_devices.iter().enumerate() {
-                tracing::info!("index: {idx}, device name: {device:?}");
-            }
-        }
-        Err(err) => panic!("Failed to get audio devices: {:?}", err),
-    };
+    Ok(())
 }
 
 #[derive(Error, Debug)]
 pub enum WakewordError {
     #[error("Zenoh error {0:?}")]
-    ZenohError(#[from] zenoh::Error),
-    #[error("Cobra error {0:?}")]
-    CobraError(cobra::CobraError),
+    ZenohError(zenoh::Error),
 }
 
 fn voice_activity_to_text(voice_probability: &VoiceProbability) -> String {

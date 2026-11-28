@@ -8,18 +8,20 @@ DEB_BUILD_PATH ?= target/debian/wakeword*.deb
 build:
 	cargo build --release
 
-.PHONY: copy-include-files
-copy-include-files:
-	rm -rf include
-	mkdir -p include/default_keyword_files/
-	cp target/release/build/pv_cobra-*/out/lib/raspberry-pi/cortex-a72-aarch64/libpv_cobra.so include/libpv_cobra.so
-	cp target/release/build/pv_porcupine-*/out/lib/raspberry-pi/cortex-a72-aarch64/libpv_porcupine.so include/libpv_porcupine.so
-	cp target/release/build/pv_recorder-*/out/lib/raspberry-pi/cortex-a72-aarch64/libpv_recorder.so include/libpv_recorder.so
-	cp target/release/build/pv_porcupine-*/out/lib/common/porcupine_params.pv include/porcupine_params.pv
-	cp target/release/build/pv_porcupine-*/out/resources/keyword_files/raspberry-pi/* include/default_keyword_files/
+.PHONY: download-models
+download-models:
+	./scripts/download_models
+
+.PHONY: test
+test: download-models
+	WAKEWORD_REQUIRE_MODELS=1 cargo test
+
+.PHONY: check-packaged-models
+check-packaged-models:
+	./scripts/check_packaged_models
 
 .PHONY: build-deb
-build-deb: build copy-include-files
+build-deb: check-packaged-models build download-models
 	cargo deb --no-build
 
 .PHONE: install

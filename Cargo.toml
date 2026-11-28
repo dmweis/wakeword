@@ -3,7 +3,7 @@ authors = ["David Weis <dweis7@gmail.com>"]
 name = "wakeword"
 version = "0.7.1"
 edition = "2021"
-description = "Wakeword detector for the Picovoice Porcupine engine"
+description = "Wake word detector using LiveKit WakeWord and Earshot VAD"
 license = "MIT OR APACHE"
 publish = false
 readme = "README.md"
@@ -22,66 +22,31 @@ assets = [
     "/etc/wakeword/settings.yaml",
     "644",
   ],
+  # Downloaded by scripts/download_models
   [
-    "include/libpv_cobra.so",
-    # I think these should be under /usr/lib/ but not sure
-    # "/usr/lib/",
-    "/var/lib/wakeword/libpv_cobra.so",
-    "755",
+    "keywords/hey_jarvis.onnx",
+    "/var/lib/wakeword/models/",
+    "644",
   ],
   [
-    "include/libpv_porcupine.so",
-    "/var/lib/wakeword/libpv_porcupine.so",
-    "755",
+    "keywords/NOTICE",
+    "/var/lib/wakeword/models/",
+    "644",
+  ],
+  # Checked out via Git LFS
+  [
+    "keywords/hey_hopper.onnx",
+    "/var/lib/wakeword/models/",
+    "644",
   ],
   [
-    "include/libpv_recorder.so",
-    "/var/lib/wakeword/libpv_recorder.so",
-    "755",
+    "keywords/hey_hopper.NOTICE",
+    "/var/lib/wakeword/models/",
+    "644",
   ],
   [
-    "include/porcupine_params.pv",
+    "LICENSE-APACHE",
     "/var/lib/wakeword/",
-    "644",
-  ],
-  [
-    "include/default_keyword_files/*",
-    "/var/lib/wakeword/default_keyword_files/",
-    "644",
-  ],
-  [
-    "keywords/Hey-Hopper_en_raspberry-pi_v3_0_0.ppn",
-    "/var/lib/wakeword/keyword_files/",
-    "644",
-  ],
-  [
-    "keywords/Hopper-Stop_en_raspberry-pi_v3_0_0.ppn",
-    "/var/lib/wakeword/keyword_files/",
-    "644",
-  ],
-  [
-    "keywords/Dismiss_en_raspberry-pi_v3_0_0.ppn",
-    "/var/lib/wakeword/keyword_files/",
-    "644",
-  ],
-  [
-    "keywords/Wintermute_en_raspberry-pi_v3_0_0.ppn",
-    "/var/lib/wakeword/keyword_files/",
-    "644",
-  ],
-  [
-    "keywords/Songbird_en_raspberry-pi_v3_0_0.ppn",
-    "/var/lib/wakeword/keyword_files/",
-    "644",
-  ],
-  [
-    "keywords/Hey-Willow_en_raspberry-pi_v3_0_0.ppn",
-    "/var/lib/wakeword/keyword_files/",
-    "644",
-  ],
-  [
-    "keywords/Hey-Kit_en_raspberry-pi_v3_0_0.ppn",
-    "/var/lib/wakeword/keyword_files/",
     "644",
   ],
 ]
@@ -93,12 +58,14 @@ maintainer-scripts = "debian/"
 
 
 [dependencies]
-# Picovoice
-pv_porcupine = "3.0.2"
-pv_recorder = "1.2.2"
-pv_cobra = "2.0.2"
+# Wake word detection (pure Rust ONNX inference via ort-tract)
+livekit-wakeword = "0.2.0"
+# Voice activity detection (pure Rust)
+earshot = "1.2.2"
 
 # Audio
+cpal = "0.18.2"
+resampler = "0.4.1"
 hound = "3.4"
 
 # openai
@@ -119,8 +86,7 @@ serde_yaml = "^0.9.25"
 base64 = "0.22.1"
 
 # zenoh
-zenoh = "0.11.0"
-zenoh-config = "0.11.0"
+zenoh = "1.10.2"
 
 # logging
 tracing = { version = "0.1", features = ["log"] }

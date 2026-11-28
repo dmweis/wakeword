@@ -80,7 +80,7 @@ impl WakeWordValidator {
                             "Transcribe for wakeword: {:?} returned {:?}",
                             wakeword, response.text
                         );
-                        let contains = response.text.to_ascii_lowercase().contains(&wakeword);
+                        let contains = transcript_contains_wakeword(&response.text, &wakeword);
                         // ignore error because we don't care if we failed to send
                         _ = tx.send(contains);
                     }
@@ -93,6 +93,10 @@ impl WakeWordValidator {
 
         Ok(rx)
     }
+}
+
+pub(crate) fn transcript_contains_wakeword(transcript: &str, wakeword: &str) -> bool {
+    transcript.to_lowercase().contains(&wakeword.to_lowercase())
 }
 
 #[derive(Debug, Default)]
@@ -156,6 +160,19 @@ impl AudioBuffer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn matches_the_configured_wakeword_regardless_of_case() {
+        assert!(transcript_contains_wakeword(
+            "hey hopper, stand up",
+            "Hey Hopper"
+        ));
+        assert!(transcript_contains_wakeword("HEY HOPPER!", "hey hopper"));
+        assert!(!transcript_contains_wakeword(
+            "Hey Harper, stand up",
+            "Hey Hopper"
+        ));
+    }
 
     #[test]
     fn ring_buffer_popping() {

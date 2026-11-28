@@ -4,12 +4,12 @@
 .dockerignore
 
 target/
-include/
 docker_out/
 tmp/
 
 Dockerfile
 dev_settings.yaml
+config/dev_settings.yaml
 
 
 Makefile
