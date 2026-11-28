@@ -4,6 +4,9 @@
 .dockerignore
 
 target/
+# Claude Code worktrees live inside the repo, each with its own target/
+.claude/
+**/target/
 docker_out/
 tmp/
 
