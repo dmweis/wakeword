@@ -97,6 +97,13 @@ To try a model on a recording without a microphone:
 cargo run --release --example process_wav -- --model keywords/hey_hopper.onnx recording.wav
 ```
 
+To test the model live, run the detector-only example. It prints each hit and its score without
+saving or uploading microphone audio. Use `--list-devices` to find a device name for `--device`.
+
+```sh
+cargo run --release --example listen_mic -- --model keywords/hey_hopper.onnx --name "Hey Hopper" --threshold 0.5
+```
+
 ## Testing
 
 ```sh
