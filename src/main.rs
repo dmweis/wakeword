@@ -28,7 +28,11 @@ use std::{
 };
 use thiserror::Error;
 use tracing::{info, warn};
-use zenoh::{prelude::r#async::*, publication::Publisher};
+use zenoh::{
+    pubsub::Publisher,
+    qos::{CongestionControl, Priority},
+    Session,
+};
 
 use configuration::{get_configuration, AppConfig, PicovoiceConfig};
 use listener::{AudioDetectorData, Listener};
@@ -81,10 +85,8 @@ async fn main() -> anyhow::Result<()> {
 
     let zenoh_config = app_config.zenoh.get_zenoh_config()?;
     let zenoh_session = zenoh::open(zenoh_config)
-        .res()
         .await
-        .map_err(WakewordError::ZenohError)?
-        .into_arc();
+        .map_err(WakewordError::ZenohError)?;
 
     set_global_tracing_zenoh_subscriber(zenoh_session.clone());
 
@@ -130,15 +132,17 @@ async fn main() -> anyhow::Result<()> {
 
     let privacy_mode_subscriber = zenoh_session
         .declare_subscriber(app_config.app.get_privacy_mode_topic())
-        .res()
         .await
         .map_err(WakewordError::ZenohError)?;
 
     tokio::spawn(async move {
         loop {
             let res: anyhow::Result<()> = async {
-                let msg = privacy_mode_subscriber.recv_async().await?;
-                let msg: String = msg.value.try_into()?;
+                let msg = privacy_mode_subscriber
+                    .recv_async()
+                    .await
+                    .map_err(|err| anyhow::anyhow!(err))?;
+                let msg = msg.payload().try_to_string()?;
                 let privacy_mode: PrivacyModeCommand = serde_json::from_str(&msg)?;
                 privacy_mode_flag.store(privacy_mode.privacy_mode, Ordering::Relaxed);
                 Ok(())
@@ -170,13 +174,11 @@ async fn main() -> anyhow::Result<()> {
 
     let transcript_publisher = zenoh_session
         .declare_publisher(app_config.app.get_transcript_topic())
-        .res()
         .await
         .map_err(WakewordError::ZenohError)?;
 
     let wake_word_audio_recording_wav_publisher = zenoh_session
         .declare_publisher(app_config.app.get_wake_word_audio_recording_wav_topic())
-        .res()
         .await
         .map_err(WakewordError::ZenohError)?;
 
@@ -223,7 +225,6 @@ async fn main() -> anyhow::Result<()> {
                 let transcript_json = serde_json::to_string(&transcript)?;
                 transcript_publisher
                     .put(transcript_json)
-                    .res()
                     .await
                     .map_err(WakewordError::ZenohError)?;
             }
@@ -246,7 +247,6 @@ async fn transcribe(
 
     audio_publisher
         .put(wav_file.clone())
-        .res()
         .await
         .map_err(WakewordError::ZenohError)?;
 
@@ -263,7 +263,7 @@ async fn transcribe(
 }
 
 async fn start_event_publisher(
-    zenoh_session: Arc<Session>,
+    zenoh_session: Session,
     app_config: AppConfig,
     mut audio_detector_event_receiver: tokio::sync::mpsc::Receiver<AudioDetectorData>,
 ) -> anyhow::Result<()> {
@@ -271,7 +271,6 @@ async fn start_event_publisher(
         .declare_publisher(app_config.get_voice_probability_topic())
         .priority(Priority::InteractiveLow)
         .congestion_control(CongestionControl::Drop)
-        .res()
         .await
         .map_err(WakewordError::ZenohError)?;
 
@@ -279,25 +278,21 @@ async fn start_event_publisher(
         .declare_publisher(app_config.get_voice_probability_pretty_print_topic())
         .priority(Priority::InteractiveLow)
         .congestion_control(CongestionControl::Drop)
-        .res()
         .await
         .map_err(WakewordError::ZenohError)?;
 
     let recording_started_publisher = zenoh_session
         .declare_publisher(app_config.get_wake_word_recording_started_topic())
-        .res()
         .await
         .map_err(WakewordError::ZenohError)?;
 
     let wake_word_detection_publisher = zenoh_session
         .declare_publisher(app_config.get_wake_word_detected_topic())
-        .res()
         .await
         .map_err(WakewordError::ZenohError)?;
 
     let wake_word_detection_end_publisher = zenoh_session
         .declare_publisher(app_config.get_wake_word_recording_end_topic())
-        .res()
         .await
         .map_err(WakewordError::ZenohError)?;
 
@@ -307,14 +302,12 @@ async fn start_event_publisher(
                 let voice_probability_json = serde_json::to_string(&voice_probability)?;
                 voice_probability_publisher
                     .put(voice_probability_json)
-                    .res()
                     .await
                     .map_err(WakewordError::ZenohError)?;
 
                 let pretty_print = voice_activity_to_text(&voice_probability);
                 voice_probability_pretty_print_publisher
                     .put(pretty_print)
-                    .res()
                     .await
                     .map_err(WakewordError::ZenohError)?;
             }
@@ -322,7 +315,6 @@ async fn start_event_publisher(
                 let wake_word_detection_json = serde_json::to_string(&wake_word_detection)?;
                 wake_word_detection_publisher
                     .put(wake_word_detection_json)
-                    .res()
                     .await
                     .map_err(WakewordError::ZenohError)?;
             }
@@ -330,7 +322,6 @@ async fn start_event_publisher(
                 let wake_word_detection_json = serde_json::to_string(&wake_word_detection)?;
                 recording_started_publisher
                     .put(wake_word_detection_json)
-                    .res()
                     .await
                     .map_err(WakewordError::ZenohError)?;
             }
@@ -338,7 +329,6 @@ async fn start_event_publisher(
                 let wake_word_detection_end_json = serde_json::to_string(&wake_word_detection_end)?;
                 wake_word_detection_end_publisher
                     .put(wake_word_detection_end_json)
-                    .res()
                     .await
                     .map_err(WakewordError::ZenohError)?;
             }
@@ -372,7 +362,7 @@ fn show_audio_devices(config: &PicovoiceConfig) {
 #[derive(Error, Debug)]
 pub enum WakewordError {
     #[error("Zenoh error {0:?}")]
-    ZenohError(#[from] zenoh::Error),
+    ZenohError(zenoh::Error),
     #[error("Cobra error {0:?}")]
     CobraError(cobra::CobraError),
 }

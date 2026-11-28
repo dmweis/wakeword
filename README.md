@@ -5,6 +5,9 @@ Get OpenAI API key from <https://platform.openai.com/api-keys>
 
 ## Zenoh
 
+Uses zenoh 1.x. Key expressions and payloads are unchanged from earlier versions, but the zenoh 1.x
+wire protocol is not compatible with zenoh 0.x, so subscribers and routers must also run zenoh >= 1.0.
+
 `z_sub --key "wakeword/telemetry/voice_probability_pretty_print"`  
 
 `z_sub --key "wakeword/event/**"`  

@@ -1,16 +1,19 @@
-use std::sync::{Arc, OnceLock};
+use std::sync::OnceLock;
 use tracing_subscriber::{fmt, prelude::*, EnvFilter};
-use zenoh::{prelude::r#async::*, Session as ZenohSession};
+use zenoh::{
+    qos::{CongestionControl, Priority},
+    Session as ZenohSession,
+};
 
 use crate::WakewordError;
 
 const TRACING_ZENOH_TOPIC_FULL: &str = "/tracing/full";
 const TRACING_ZENOH_TOPIC_JSON: &str = "/tracing/json";
 
-static GLOBAL_ZENOH_SESSION: OnceLock<Arc<ZenohSession>> = OnceLock::new();
+static GLOBAL_ZENOH_SESSION: OnceLock<ZenohSession> = OnceLock::new();
 
 /// This method panics in case it fails to set the global zenoh session
-pub fn set_global_tracing_zenoh_subscriber(session: Arc<ZenohSession>) {
+pub fn set_global_tracing_zenoh_subscriber(session: ZenohSession) {
     GLOBAL_ZENOH_SESSION.set(session).unwrap();
 }
 
@@ -101,14 +104,12 @@ async fn publisher_loop(
             .declare_publisher(topic.to_owned())
             .congestion_control(CongestionControl::Drop)
             .priority(Priority::DataLow)
-            .res()
             .await
             .map_err(WakewordError::ZenohError)?;
 
         while let Some(data) = receiver.recv().await {
             publisher
                 .put(data)
-                .res()
                 .await
                 .map_err(WakewordError::ZenohError)?;
         }

@@ -8,7 +8,7 @@ use std::{
     str::{self, FromStr},
 };
 use tracing::*;
-use zenoh::config::Config as ZenohConfig;
+use zenoh::Config as ZenohConfig;
 
 use crate::WakewordError;
 
@@ -210,10 +210,12 @@ pub struct WakeWordOpenaiConfig {
 
 #[derive(Deserialize, Debug, Clone, Default)]
 pub struct WakewordZenohConfig {
+    /// Zenoh endpoints to connect to, e.g. `tcp/192.168.1.2:7447`
     #[serde(default)]
-    pub connect: Vec<zenoh_config::EndPoint>,
+    pub connect: Vec<String>,
+    /// Zenoh endpoints to listen on, e.g. `tcp/0.0.0.0:7447`
     #[serde(default)]
-    pub listen: Vec<zenoh_config::EndPoint>,
+    pub listen: Vec<String>,
     #[serde(default)]
     pub config_path: Option<String>,
 }
@@ -226,10 +228,14 @@ impl WakewordZenohConfig {
             ZenohConfig::default()
         };
         if !self.connect.is_empty() {
-            config.connect.endpoints.clone_from(&self.connect);
+            config
+                .insert_json5("connect/endpoints", &serde_json::to_string(&self.connect)?)
+                .map_err(WakewordError::ZenohError)?;
         }
         if !self.listen.is_empty() {
-            config.listen.endpoints.clone_from(&self.listen);
+            config
+                .insert_json5("listen/endpoints", &serde_json::to_string(&self.listen)?)
+                .map_err(WakewordError::ZenohError)?;
         }
         Ok(config)
     }
@@ -251,5 +257,32 @@ mod tests {
             .build()
             .unwrap();
         builder.try_deserialize::<WakewordConfig>().unwrap();
+    }
+
+    #[test]
+    fn test_zenoh_endpoints_applied() {
+        let zenoh = WakewordZenohConfig {
+            connect: vec!["tcp/127.0.0.1:7447".to_owned()],
+            listen: vec!["tcp/0.0.0.0:7447".to_owned(), "udp/0.0.0.0:7448".to_owned()],
+            config_path: None,
+        };
+        let config = zenoh.get_zenoh_config().unwrap();
+        assert_eq!(
+            config.get_json("connect/endpoints").unwrap(),
+            r#"["tcp/127.0.0.1:7447"]"#
+        );
+        assert_eq!(
+            config.get_json("listen/endpoints").unwrap(),
+            r#"["tcp/0.0.0.0:7447","udp/0.0.0.0:7448"]"#
+        );
+    }
+
+    #[test]
+    fn test_invalid_zenoh_endpoint_rejected() {
+        let zenoh = WakewordZenohConfig {
+            connect: vec!["not an endpoint".to_owned()],
+            ..Default::default()
+        };
+        assert!(zenoh.get_zenoh_config().is_err());
     }
 }
