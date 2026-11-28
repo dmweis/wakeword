@@ -33,6 +33,22 @@ assets = [
     "/var/lib/wakeword/models/",
     "644",
   ],
+  # Checked out via Git LFS
+  [
+    "keywords/hey_hopper.onnx",
+    "/var/lib/wakeword/models/",
+    "644",
+  ],
+  [
+    "keywords/hey_hopper.NOTICE",
+    "/var/lib/wakeword/models/",
+    "644",
+  ],
+  [
+    "LICENSE-APACHE",
+    "/var/lib/wakeword/",
+    "644",
+  ],
 ]
 conf-files = ["/etc/wakeword/settings.yaml"]
 maintainer = "David Weis <dweis7@gmail.com>"

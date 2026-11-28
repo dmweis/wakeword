@@ -27,6 +27,7 @@ RUN cargo install cargo-chef
 # rust layer caching
 FROM chef as planner
 COPY . .
+RUN ./scripts/check_packaged_models
 RUN cargo chef prepare --recipe-path recipe.json
 
 # rebuild dependencies if changed

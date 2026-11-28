@@ -2,6 +2,7 @@ app:
   zenoh_prefix: "wakeword"
   system_prompts:
     "hey jarvis": "You are a hexapod pet robot called Hopper. You can high five, fold, stand up, sit down. You can also do dance. Or change your face to an animation of the larson scanner."
+    "Hey Hopper": "You are a hexapod pet robot called Hopper. You can high five, fold, stand up, sit down. You can also do dance. Or change your face to an animation of the larson scanner."
   enable_respeaker_integration: true
 wakeword:
   # Run `wakeword --show-audio-devices` to list devices. Unset or -1 uses the default device.
@@ -11,12 +12,17 @@ wakeword:
     "hey jarvis":
       path: "/var/lib/wakeword/models/hey_jarvis.onnx"
       threshold: 0.5
-    # Custom models trained with livekit-wakeword, e.g.
-    # "hey hopper":
-    #   path: "/var/lib/wakeword/models/hey_hopper.onnx"
-    #   threshold: 0.5
+    "Hey Hopper":
+      path: "/var/lib/wakeword/models/hey_hopper.onnx"
+      threshold: 0.5
+    # Optional triggers can be omitted or set to enabled: false.
+    # "Hopper Stop":
+    #   path: "/var/lib/wakeword/models/hopper_stop.onnx"
+    #   enabled: false
     # "dismiss":
     #   path: "/var/lib/wakeword/models/dismiss.onnx"
+    #   enabled: false
+  # Dismiss only works while the matching model is enabled.
   # dismiss_keyword: "dismiss"
 openai:
   api_key: "API_KEY"

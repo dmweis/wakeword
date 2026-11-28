@@ -212,8 +212,11 @@ async fn main() -> anyhow::Result<()> {
             Ok(transcript) => {
                 tracing::info!("Transcript {:?}", transcript);
 
-                if let Some(dismiss_keyword) = &app_config.wakeword.dismiss_keyword {
-                    if transcript.to_lowercase().contains(dismiss_keyword) {
+                if let Some(dismiss_keyword) = app_config.wakeword.active_dismiss_keyword() {
+                    if wakeword_validation::transcript_contains_wakeword(
+                        &transcript,
+                        dismiss_keyword,
+                    ) {
                         tracing::info!(
                             "Dismiss keyword detected in transcript. Dismissing transcript"
                         );

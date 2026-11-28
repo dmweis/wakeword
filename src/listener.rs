@@ -83,7 +83,7 @@ impl Listener {
         let listener = Self {
             recorder,
             detector,
-            dismiss_keyword: config.dismiss_keyword.clone(),
+            dismiss_keyword: config.active_dismiss_keyword().map(str::to_owned),
             audio_sample_sender,
             audio_detector_data,
             privacy_mode_flag,

@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+readonly script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+readonly model="${script_dir}/../keywords/hey_hopper.onnx"
+
+if [[ ! -s "$model" ]] || LC_ALL=C grep -a -q '^version https://git-lfs.github.com/spec/v1$' "$model"; then
+  echo 'Missing Hey Hopper model contents. Run git lfs pull before building the package.' >&2
+  exit 1
+fi

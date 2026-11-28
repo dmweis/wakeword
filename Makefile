@@ -16,8 +16,12 @@ download-models:
 test: download-models
 	WAKEWORD_REQUIRE_MODELS=1 cargo test
 
+.PHONY: check-packaged-models
+check-packaged-models:
+	./scripts/check_packaged_models
+
 .PHONY: build-deb
-build-deb: build download-models
+build-deb: check-packaged-models build download-models
 	cargo deb --no-build
 
 .PHONE: install

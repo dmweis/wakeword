@@ -46,7 +46,10 @@ wakeword:
   # dismiss_keyword: "dismiss"
 ```
 
-The packaged deb installs `hey_jarvis.onnx` to `/var/lib/wakeword/models/`.
+The packaged deb includes `hey_jarvis.onnx` and `hey_hopper.onnx` in `/var/lib/wakeword/models/`.
+The packaged configuration enables both. To disable a trigger such as `Hopper Stop` or `dismiss`,
+omit its `models` entry or set `enabled: false` on that entry. Disabled models are skipped even
+when their files are missing. `dismiss_keyword` applies only when its matching model is enabled.
 
 ### Migrating from Picovoice
 
@@ -123,7 +126,12 @@ wire protocol is not compatible with zenoh 0.x, so subscribers and routers must 
 
 ## Installation
 
+Install Git LFS and run `git lfs pull` before building a Debian package to fetch the Hey Hopper model.
+
 ```sh
 make build-deb && make install   # build on the target
 make build-docker                # or cross build the aarch64 deb in docker (Raspberry Pi)
 ```
+
+For an existing installation with a locally edited `/etc/wakeword/settings.yaml`, merge the new
+model and prompt entries from `config/prod_settings.yaml` into the robot's settings.
