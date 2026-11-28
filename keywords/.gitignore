@@ -1,5 +1,8 @@
-# ignore wakeword models
+# ignore wake word models
+# download pre-trained models with scripts/download_models
+*.onnx
 *.ppn
+NOTICE
 LICENSE.txt
 
 # ignore zip files in this dir

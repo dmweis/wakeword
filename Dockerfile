@@ -44,12 +44,8 @@ COPY . .
 # Build
 RUN cargo build --release
 
-RUN mkdir -p /app/include/default_keyword_files/
-RUN cp /app/target/release/build/pv_cobra-*/out/lib/raspberry-pi/cortex-a72-aarch64/libpv_cobra.so /app/include/libpv_cobra.so
-RUN cp /app/target/release/build/pv_porcupine-*/out/lib/raspberry-pi/cortex-a72-aarch64/libpv_porcupine.so /app/include/libpv_porcupine.so
-RUN cp /app/target/release/build/pv_recorder-*/out/lib/raspberry-pi/cortex-a72-aarch64/libpv_recorder.so /app/include/libpv_recorder.so
-RUN cp /app/target/release/build/pv_porcupine-*/out/lib/common/porcupine_params.pv /app/include/porcupine_params.pv
-RUN cp /app/target/release/build/pv_porcupine-*/out/resources/keyword_files/raspberry-pi/* /app/include/default_keyword_files/
+# Pre-trained wake word models packaged into the deb
+RUN ./scripts/download_models
 
 RUN cargo deb --no-build --fast
 
@@ -58,10 +54,3 @@ FROM scratch AS export
 COPY --from=builder /app/target/debian/wakeword*.deb /
 COPY --from=builder /app/target/debian/wakeword*.deb /wakeword.deb
 COPY --from=builder /app/target/release/wakeword /
-# The picovoice libraries aren't effectively portable so this is a bit of a hack
-# We should include them in the deb package
-COPY --from=builder /app/target/release/build/pv_cobra-*/out/lib/raspberry-pi/cortex-a72-aarch64/libpv_cobra.so /libpv_cobra.so
-COPY --from=builder /app/target/release/build/pv_porcupine-*/out/lib/raspberry-pi/cortex-a72-aarch64/libpv_porcupine.so /libpv_porcupine.so
-COPY --from=builder /app/target/release/build/pv_recorder-*/out/lib/raspberry-pi/cortex-a72-aarch64/libpv_recorder.so /libpv_recorder.so
-COPY --from=builder /app/target/release/build/pv_porcupine-*/out/lib/common/porcupine_params.pv /porcupine_params.pv
-COPY --from=builder /app/target/release/build/pv_porcupine-*/out/resources/keyword_files/raspberry-pi/* /default_keyword_files/
